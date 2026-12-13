@@ -40,6 +40,8 @@ function readColors(canvas) {
   return {
     ink: parseRgb(styles.color),
     red: parseRgb(styles.getPropertyValue("--hero-red") || "150, 92, 84"),
+    // Light backgrounds need stronger lines to read the same.
+    strength: parseFloat(styles.getPropertyValue("--hero-strength")) || 1,
   };
 }
 
@@ -88,7 +90,11 @@ function heightAt(x, y, t, geo) {
 
 export default function HeroScene({ theme, reducedMotion }) {
   const canvasRef = useRef(null);
-  const colorRef = useRef({ ink: "241, 240, 237", red: "150, 92, 84" });
+  const colorRef = useRef({
+    ink: "241, 240, 237",
+    red: "150, 92, 84",
+    strength: 1,
+  });
   const redrawRef = useRef(null);
 
   // Re-read colours whenever the theme flips, and repaint.
@@ -129,7 +135,7 @@ export default function HeroScene({ theme, reducedMotion }) {
     };
 
     const draw = (now) => {
-      const { ink, red } = colorRef.current;
+      const { ink, red, strength } = colorRef.current;
       const elapsed = reducedMotion ? 1e5 : now - start;
       const t = reducedMotion ? 0 : elapsed / 1000;
       const reveal = easeOut((elapsed - 150) / 2200);
@@ -151,8 +157,8 @@ export default function HeroScene({ theme, reducedMotion }) {
       for (let level = -0.8; level < 3.2; level += STEP) {
         ctx.strokeStyle =
           level > 1.95
-            ? `rgba(${red}, ${RED * reveal * smooth(1.9, 2.3, level)})`
-            : `rgba(${ink}, ${LINE * reveal})`;
+            ? `rgba(${red}, ${RED * strength * reveal * smooth(1.9, 2.3, level)})`
+            : `rgba(${ink}, ${LINE * strength * reveal})`;
         ctx.beginPath();
         for (let j = 0; j < rows - 1; j += 1) {
           for (let i = 0; i < cols - 1; i += 1) {
