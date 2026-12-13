@@ -1,70 +1,34 @@
 import { useEffect, useRef } from "react";
 
-// The hero art: a small orbital system drawn on canvas, quietly laid out
-// like a certain world map. The dashed middle orbit sits in a faint band
-// with calm water either side; a red ring crosses it at right angles, meeting
-// it at two points. The core is a small glass bulb, banded like a tiny
-// orbit, whose floating needle locks onto the ringed outer planet.
+// The hero background: a faint topographic chart that runs off every edge
+// of the page and slowly breathes. Quietly, it's a certain world. A long
+// ridge of land runs top to bottom on the right, its highest contours in red;
+// a flat channel crosses it from side to side, where the sea is so still its
+// contours lie in straight parallel lines either side of a narrow strip of
+// moving water.
 
-// Orbits are circles tilted away from the viewer (tilt, radians from face-on)
-// and rotated in the picture plane (rot). Radii are relative to `unit`.
-const ORBITS = [
-  {
-    r: 0.34,
-    tilt: 1.1,
-    rot: -0.3,
-    speed: 0.34,
-    dash: false,
-    bodies: [{ phase: 0.6, size: 1.6 }],
-  },
-  {
-    r: 0.6,
-    tilt: 1.16,
-    rot: -0.22,
-    speed: 0.2,
-    dash: true,
-    bodies: [{ phase: 2.6, size: 2.1 }],
-  },
-  {
-    r: 0.86,
-    tilt: 1.12,
-    rot: -0.34,
-    speed: 0.12,
-    dash: false,
-    bodies: [{ phase: 4.2, size: 2.6, ring: true, beacon: true }],
-  },
-];
+const CELL = 9; // marching-squares grid size, in CSS pixels
+const STEP = 0.2; // height between contour lines
+const FPS = 24;
 
-// Faint rings either side of the middle orbit, and the ring that crosses it
-// at right angles. `heading` is where, along the middle orbit, the two meet.
-const BELTS = [0.54, 0.66];
-const CROSS = { heading: 1.3 };
-
-const SEGMENTS = 160;
-const TRAIL = 0.7;
-const TAU = Math.PI * 2;
-const CORE = { x: 0.58, y: 0.5 };
-
-function seededStars(count) {
-  let seed = 11;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-  return Array.from({ length: count }, () => ({
-    x: rand(),
-    y: rand(),
-    size: 0.45 + rand() * 0.65,
-    base: 0.2 + rand() * 0.45,
-    freq: 0.3 + rand() * 1.1,
-    phase: rand() * TAU,
-  }));
-}
-
-const STARS = seededStars(34);
+// Line strengths, kept below the site's own hairline borders.
+const LINE = 0.075;
+const RED = 0.2;
 
 const easeOut = (t) => 1 - Math.pow(1 - Math.min(Math.max(t, 0), 1), 3);
-const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const smooth = (a, b, x) => {
+  const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
+  return t * t * (3 - 2 * t);
+};
+
+// A few slow, crossing swells for the open sea.
+const SWELLS = [
+  { kx: 0.0061, ky: 0.0029, w: 0.05, p: 0.4, a: 0.36 },
+  { kx: -0.0034, ky: 0.0072, w: -0.04, p: 2.1, a: 0.3 },
+  { kx: 0.0102, ky: -0.0047, w: 0.07, p: 4.4, a: 0.17 },
+  { kx: 0.0019, ky: 0.0113, w: 0.03, p: 1.3, a: 0.14 },
+  { kx: -0.0141, ky: -0.0088, w: -0.06, p: 5.2, a: 0.08 },
+];
 
 function parseRgb(color) {
   const m = color.match(/\d+(\.\d+)?/g);
@@ -75,22 +39,63 @@ function readColors(canvas) {
   const styles = getComputedStyle(canvas);
   return {
     ink: parseRgb(styles.color),
-    red: parseRgb(styles.getPropertyValue("--hero-red") || "184, 72, 62"),
-    bg: parseRgb(styles.getPropertyValue("--bg-rgb") || "10, 10, 10"),
+    red: parseRgb(styles.getPropertyValue("--hero-red") || "150, 92, 84"),
   };
+}
+
+// Where the land and the channel sit, for a canvas of this size.
+function layout(width, height, narrow) {
+  return {
+    ridgeX: width * (narrow ? 0.9 : 0.8),
+    ridgeWidth: narrow ? 46 : 78,
+    channelY: height * (narrow ? 0.2 : 0.36),
+    lane: 16, // half-width of the moving strip in the middle
+    belt: narrow ? 30 : 44, // width of each still band either side
+  };
+}
+
+function heightAt(x, y, t, geo) {
+  let sea = 0;
+  for (const s of SWELLS) {
+    sea += s.a * Math.sin(s.kx * x + s.ky * y + s.w * t + s.p);
+  }
+  sea *= 0.72;
+
+  // The ridge meanders a little and swells and narrows along its length.
+  const cx =
+    geo.ridgeX +
+    Math.sin(y * 0.0062 + 0.8) * 34 +
+    Math.sin(y * 0.017 + t * 0.03) * 9;
+  const spread = geo.ridgeWidth * (1 + 0.28 * Math.sin(y * 0.009 + 2.2));
+  const d = (x - cx) / spread;
+  const land = Math.exp(-d * d);
+  const ridge = 3 * land * (0.88 + 0.12 * Math.sin(y * 0.021));
+
+  // The channel: still water either side of a narrow moving strip. In the
+  // still bands the surface depends on y alone, so its contours run straight.
+  const dy = Math.abs(y - geo.channelY);
+  const still =
+    smooth(geo.lane - 4, geo.lane + 6, dy) *
+    (1 - smooth(geo.lane + geo.belt - 8, geo.lane + geo.belt + 10, dy));
+  const flat = 0.05 + (dy - geo.lane) * (STEP / 15);
+  const lane = 1 - smooth(geo.lane - 4, geo.lane + 6, dy);
+  const open = sea * (1 - still) * (1 - 0.6 * lane) * (1 - 0.75 * land);
+  // The land runs straight through the channel, unbroken.
+  const calm = still * (1 - smooth(0.05, 0.4, land));
+
+  return open * (1 - calm) + flat * calm + ridge;
 }
 
 export default function HeroScene({ theme, reducedMotion }) {
   const canvasRef = useRef(null);
-  const colorRef = useRef({ ink: "241, 240, 237", red: "184, 72, 62" });
+  const colorRef = useRef({ ink: "241, 240, 237", red: "150, 92, 84" });
   const redrawRef = useRef(null);
 
-  // Re-read colours whenever the theme flips (and repaint the static frame
-  // when the animation loop isn't running).
+  // Re-read colours whenever the theme flips, and repaint.
   useEffect(() => {
     if (canvasRef.current) {
       colorRef.current = readColors(canvasRef.current);
-      if (reducedMotion) redrawRef.current?.();
+      redrawRef.current?.();
     }
   }, [theme, reducedMotion]);
 
@@ -102,13 +107,13 @@ export default function HeroScene({ theme, reducedMotion }) {
 
     let width = 0;
     let height = 0;
+    let cols = 0;
+    let rows = 0;
+    let field = new Float32Array(0);
     let frame = 0;
+    let lastDraw = 0;
     let visible = true;
     const start = performance.now();
-    const pointer = { x: 0, y: 0 };
-    const eased = { x: 0, y: 0 };
-    // Needle state: starts pointing north, then swings to find its heading.
-    const needle = { angle: -Math.PI / 2, velocity: 0 };
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -118,260 +123,138 @@ export default function HeroScene({ theme, reducedMotion }) {
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cols = Math.ceil(width / CELL) + 1;
+      rows = Math.ceil(height / CELL) + 1;
+      field = new Float32Array(cols * rows);
     };
 
     const draw = (now) => {
-      const { ink, red, bg } = colorRef.current;
-      const getBg = () => bg;
+      const { ink, red } = colorRef.current;
       const elapsed = reducedMotion ? 1e5 : now - start;
-      const time = reducedMotion ? 0 : elapsed / 1000;
-      const reveal = easeOut((elapsed - 250) / 1900);
-      const crossIn = easeOut((elapsed - 900) / 1800);
-      const bodyIn = easeOut((elapsed - 1400) / 900);
-      const rgba = (alpha) => `rgba(${ink}, ${alpha})`;
+      const t = reducedMotion ? 0 : elapsed / 1000;
+      const reveal = easeOut((elapsed - 150) / 2200);
+      const geo = layout(width, height, width < 700);
 
-      eased.x += (pointer.x - eased.x) * 0.045;
-      eased.y += (pointer.y - eased.y) * 0.045;
-
-      const unit = width * 0.34;
-      const cx = width * CORE.x + eased.x * 8;
-      const cy = height * CORE.y + eased.y * 5;
-      const tiltOff = eased.y * 0.1;
-      const rotOff = eased.x * 0.06;
+      for (let j = 0; j < rows; j += 1) {
+        for (let i = 0; i < cols; i += 1) {
+          field[j * cols + i] = heightAt(i * CELL, j * CELL, t, geo);
+        }
+      }
 
       ctx.clearRect(0, 0, width, height);
+      ctx.lineWidth = 1;
+      ctx.lineCap = "round";
 
-      for (const star of STARS) {
-        const twinkle = reducedMotion
-          ? 1
-          : 0.55 + 0.45 * Math.sin(time * star.freq + star.phase);
-        ctx.fillStyle = rgba(star.base * twinkle * 0.34 * reveal);
+      const lerp = (level, p, q) => (level - p) / (q - p);
+
+      // Marching squares, one path per level.
+      for (let level = -0.8; level < 3.2; level += STEP) {
+        ctx.strokeStyle =
+          level > 1.95
+            ? `rgba(${red}, ${RED * reveal * smooth(1.9, 2.3, level)})`
+            : `rgba(${ink}, ${LINE * reveal})`;
         ctx.beginPath();
-        ctx.arc(
-          star.x * width - eased.x * 4,
-          star.y * height - eased.y * 2.5,
-          star.size,
-          0,
-          TAU,
-        );
-        ctx.fill();
-      }
-
-      const point = (orbit, angle) => {
-        const r = orbit.r * unit;
-        const x0 = Math.cos(angle) * r;
-        const y0 = Math.sin(angle) * r * Math.cos(orbit.tilt + tiltOff);
-        const rot = orbit.rot + rotOff;
-        const c = Math.cos(rot);
-        const s = Math.sin(rot);
-        return [cx + x0 * c - y0 * s, cy + x0 * s + y0 * c, Math.sin(angle)];
-      };
-
-      // A great circle at right angles to the middle orbit's plane, sharing
-      // its centre and radius, so the two meet at exactly two points.
-      const grand = ORBITS[1];
-      const crossRing = {
-        point: (angle) => {
-          const r = grand.r * unit;
-          const t = grand.tilt + tiltOff;
-          const X = Math.cos(angle) * Math.cos(CROSS.heading) * r;
-          const Y = Math.cos(angle) * Math.sin(CROSS.heading) * r;
-          const Z = Math.sin(angle) * r;
-          const y1 = Y * Math.cos(t) - Z * Math.sin(t);
-          const depth = Y * Math.sin(t) + Z * Math.cos(t);
-          const rot = grand.rot + rotOff;
-          const c = Math.cos(rot);
-          const s = Math.sin(rot);
-          return [cx + X * c - y1 * s, cy + X * s + y1 * c, depth];
-        },
-      };
-
-      const tracePath = (project, front, progress) => {
-        ctx.beginPath();
-        const limit = SEGMENTS * progress;
-        let drawing = false;
-        for (let k = 0; k <= limit; k += 1) {
-          const [x, y, z] = project(Math.PI + (k / SEGMENTS) * TAU);
-          if (z >= 0 === front) {
-            if (drawing) ctx.lineTo(x, y);
-            else ctx.moveTo(x, y);
-            drawing = true;
-          } else {
-            drawing = false;
-          }
-        }
-      };
-
-      const strokeCross = (front) => {
-        if (crossIn <= 0) return;
-        const k = front ? 1 : 0.35;
-        ctx.save();
-        ctx.lineCap = "round";
-        ctx.strokeStyle = `rgba(${red}, ${0.3 * k * crossIn})`;
-        ctx.lineWidth = 1;
-        tracePath(crossRing.point, front, crossIn);
-        ctx.stroke();
-        // Where the red ring meets the middle orbit.
-        for (const a of [CROSS.heading, CROSS.heading + Math.PI]) {
-          const [x, y, z] = point(grand, a);
-          if (z >= 0 !== front) continue;
-          ctx.fillStyle = `rgba(${red}, ${0.45 * k * crossIn})`;
-          ctx.beginPath();
-          ctx.arc(x, y, 1.4, 0, TAU);
-          ctx.fill();
-        }
-        ctx.restore();
-      };
-
-      const strokeRing = (orbit, front, color, alpha, progress, dash) => {
-        ctx.save();
-        ctx.lineWidth = 1;
-        ctx.setLineDash(dash ? [2, 6] : []);
-        ctx.strokeStyle = `rgba(${color}, ${front ? alpha : alpha * 0.33})`;
-        ctx.beginPath();
-        const limit = SEGMENTS * progress;
-        let drawing = false;
-        for (let k = 0; k <= limit; k += 1) {
-          const [x, y, z] = point(orbit, Math.PI + (k / SEGMENTS) * TAU);
-          if (z >= 0 === front) {
-            if (drawing) ctx.lineTo(x, y);
-            else ctx.moveTo(x, y);
-            drawing = true;
-          } else {
-            drawing = false;
-          }
-        }
-        ctx.stroke();
-        ctx.restore();
-      };
-
-      let beacon = null;
-
-      const drawBodies = (front) => {
-        for (const orbit of ORBITS) {
-          for (const body of orbit.bodies) {
-            const angle = body.phase + time * orbit.speed;
-            const [x, y, z] = point(orbit, angle);
-            if (body.beacon) beacon = [x, y];
-            if (bodyIn <= 0 || z >= 0 !== front) continue;
-            const depth = (z + 1) / 2;
-
-            ctx.save();
-            ctx.lineWidth = 1;
-            ctx.lineCap = "round";
-            const steps = 16;
-            let prev = point(orbit, angle - TRAIL);
-            for (let i = 1; i <= steps; i += 1) {
-              const p = point(orbit, angle - TRAIL + (TRAIL * i) / steps);
-              ctx.strokeStyle = rgba(
-                (i / steps) ** 2 * 0.3 * bodyIn * (0.4 + 0.6 * depth),
-              );
-              ctx.beginPath();
-              ctx.moveTo(prev[0], prev[1]);
-              ctx.lineTo(p[0], p[1]);
-              ctx.stroke();
-              prev = p;
-            }
-            ctx.restore();
-
-            const size = body.size * (0.8 + 0.3 * depth);
-            ctx.fillStyle = rgba((0.28 + 0.34 * depth) * bodyIn);
-            ctx.beginPath();
-            ctx.arc(x, y, size, 0, TAU);
-            ctx.fill();
-
-            if (body.ring) {
-              ctx.strokeStyle = rgba(0.2 * bodyIn * (0.5 + 0.5 * depth));
-              ctx.beginPath();
-              ctx.ellipse(x, y, size + 4.5, (size + 4.5) * 0.42, -0.35, 0, TAU);
-              ctx.stroke();
+        for (let j = 0; j < rows - 1; j += 1) {
+          for (let i = 0; i < cols - 1; i += 1) {
+            const a = field[j * cols + i];
+            const b = field[j * cols + i + 1];
+            const c = field[(j + 1) * cols + i + 1];
+            const d = field[(j + 1) * cols + i];
+            const idx =
+              (a > level ? 8 : 0) |
+              (b > level ? 4 : 0) |
+              (c > level ? 2 : 0) |
+              (d > level ? 1 : 0);
+            if (idx === 0 || idx === 15) continue;
+            const x = i * CELL;
+            const y = j * CELL;
+            const T = () => [x + CELL * lerp(level, a, b), y];
+            const R = () => [x + CELL, y + CELL * lerp(level, b, c)];
+            const B = () => [x + CELL * lerp(level, d, c), y + CELL];
+            const L = () => [x, y + CELL * lerp(level, a, d)];
+            const seg = (p, q) => {
+              const [px, py] = p();
+              const [qx, qy] = q();
+              ctx.moveTo(px, py);
+              ctx.lineTo(qx, qy);
+            };
+            switch (idx) {
+              case 1:
+              case 14:
+                seg(L, B);
+                break;
+              case 2:
+              case 13:
+                seg(B, R);
+                break;
+              case 3:
+              case 12:
+                seg(L, R);
+                break;
+              case 4:
+              case 11:
+                seg(T, R);
+                break;
+              case 6:
+              case 9:
+                seg(T, B);
+                break;
+              case 7:
+              case 8:
+                seg(L, T);
+                break;
+              case 5:
+                seg(L, T);
+                seg(B, R);
+                break;
+              case 10:
+                seg(T, R);
+                seg(L, B);
+                break;
+              default:
+                break;
             }
           }
         }
-      };
-
-      // Back halves first, then the core, then front halves.
-      const belts = BELTS.map((r) => ({ r, tilt: grand.tilt, rot: grand.rot }));
-      belts.forEach((belt) => strokeRing(belt, false, ink, 0.1, reveal, true));
-      strokeCross(false);
-      ORBITS.forEach((orbit) =>
-        strokeRing(orbit, false, ink, 0.22, reveal, orbit.dash),
-      );
-      drawBodies(false);
-
-      // Core: a small glass bulb with a band around its base. The band is
-      // drawn like a tiny orbit (same tilt and rotation as the inner ring),
-      // passing behind the glass and back out in front.
-      const bx = cx;
-      const by = cy;
-      const bulb = 7;
-      const inner = ORBITS[0];
-      const band = {
-        y: by + 3.2,
-        rx: 12.5,
-        ry: 12.5 * Math.cos(inner.tilt + tiltOff),
-        rot: inner.rot + rotOff,
-      };
-      const bandArc = (from, to, alpha) => {
-        ctx.strokeStyle = rgba(alpha * reveal);
-        ctx.beginPath();
-        ctx.ellipse(bx, band.y, band.rx, band.ry, band.rot, from, to);
         ctx.stroke();
-      };
-
-      bandArc(Math.PI, TAU, 0.14);
-
-      ctx.fillStyle = `rgb(${getBg()})`;
-      ctx.beginPath();
-      ctx.arc(bx, by, bulb, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = rgba(0.4 * reveal);
-      ctx.stroke();
-
-      // Needle: a damped spring towards the beacon planet.
-      if (beacon) {
-        const target = Math.atan2(beacon[1] - by, beacon[0] - bx);
-        if (reducedMotion) {
-          needle.angle = target;
-        } else if (bodyIn > 0) {
-          needle.velocity += wrapAngle(target - needle.angle) * 0.018;
-          needle.velocity *= 0.9;
-          needle.angle += needle.velocity;
-        }
       }
-      const tremble = reducedMotion ? 0 : Math.sin(time * 2.3) * 0.015;
-      const heading = needle.angle + tremble;
-      const nx = Math.cos(heading);
-      const ny = Math.sin(heading);
-      const len = 4.8;
-      const half = 1.2;
-      ctx.fillStyle = rgba(0.55 * reveal);
-      ctx.beginPath();
-      ctx.moveTo(bx + nx * len, by + ny * len);
-      ctx.lineTo(bx - ny * half, by + nx * half);
-      ctx.lineTo(bx + ny * half, by - nx * half);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = rgba(0.3 * reveal);
-      ctx.beginPath();
-      ctx.moveTo(bx - ny * half, by + nx * half);
-      ctx.lineTo(bx - nx * len, by - ny * len);
-      ctx.lineTo(bx + ny * half, by - nx * half);
-      ctx.stroke();
 
-      // Near side of the band, in front of the glass.
-      bandArc(0, Math.PI, 0.3);
+      // Let it fall away behind the text and towards the bottom and sides.
+      ctx.globalCompositeOperation = "destination-out";
+      const fadeDown = ctx.createLinearGradient(0, height * 0.5, 0, height);
+      fadeDown.addColorStop(0, "rgba(0, 0, 0, 0)");
+      fadeDown.addColorStop(1, "rgba(0, 0, 0, 1)");
+      ctx.fillStyle = fadeDown;
+      ctx.fillRect(0, 0, width, height);
 
-      belts.forEach((belt) => strokeRing(belt, true, ink, 0.1, reveal, true));
-      strokeCross(true);
-      ORBITS.forEach((orbit) =>
-        strokeRing(orbit, true, ink, 0.22, reveal, orbit.dash),
+      const text = ctx.createRadialGradient(
+        width * 0.42,
+        height * 0.55,
+        0,
+        width * 0.42,
+        height * 0.55,
+        Math.max(width * 0.34, 260),
       );
-      drawBodies(true);
+      text.addColorStop(0, "rgba(0, 0, 0, 0.7)");
+      text.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = text;
+      ctx.fillRect(0, 0, width, height);
+
+      const sides = ctx.createLinearGradient(0, 0, width, 0);
+      sides.addColorStop(0, "rgba(0, 0, 0, 0.85)");
+      sides.addColorStop(0.18, "rgba(0, 0, 0, 0)");
+      sides.addColorStop(0.92, "rgba(0, 0, 0, 0)");
+      sides.addColorStop(1, "rgba(0, 0, 0, 0.6)");
+      ctx.fillStyle = sides;
+      ctx.fillRect(0, 0, width, height);
+      ctx.globalCompositeOperation = "source-over";
     };
 
     const loop = (now) => {
-      draw(now);
+      if (now - lastDraw >= 1000 / FPS) {
+        lastDraw = now;
+        draw(now);
+      }
       if (visible && !document.hidden) frame = requestAnimationFrame(loop);
     };
 
@@ -384,25 +267,13 @@ export default function HeroScene({ theme, reducedMotion }) {
       }
     };
 
-    // The scene leans towards the cursor only when it's nearby; further
-    // away the pull fades out and it drifts back to rest.
-    const onPointer = (event) => {
-      const rect = canvas.getBoundingClientRect();
-      const dx = event.clientX - (rect.left + rect.width * CORE.x);
-      const dy = event.clientY - (rect.top + rect.height * CORE.y);
-      const falloff = Math.max(0, 1 - Math.hypot(dx, dy) / 520) ** 2;
-      const clamp = (v) => Math.max(-1, Math.min(1, v));
-      pointer.x = clamp(dx / 360) * 0.5 * falloff;
-      pointer.y = clamp(dy / 360) * 0.5 * falloff;
-    };
-
     resize();
     restart();
     redrawRef.current = () => draw(performance.now());
 
     const resizeObserver = new ResizeObserver(() => {
       resize();
-      if (reducedMotion) draw(performance.now());
+      draw(performance.now());
     });
     resizeObserver.observe(canvas);
 
@@ -413,16 +284,12 @@ export default function HeroScene({ theme, reducedMotion }) {
     intersection.observe(canvas);
 
     document.addEventListener("visibilitychange", restart);
-    if (!reducedMotion) {
-      window.addEventListener("pointermove", onPointer, { passive: true });
-    }
 
     return () => {
       cancelAnimationFrame(frame);
       resizeObserver.disconnect();
       intersection.disconnect();
       document.removeEventListener("visibilitychange", restart);
-      window.removeEventListener("pointermove", onPointer);
     };
   }, [reducedMotion]);
 

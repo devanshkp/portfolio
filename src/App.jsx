@@ -174,6 +174,7 @@ const pad = (value) => String(value).padStart(2, "0");
 const ENTER_FROM_BELOW = "inset(100% 0% 0% 0%)";
 const ENTER_FROM_ABOVE = "inset(0% 0% 100% 0%)";
 const FULL_CLIP = "inset(0% 0% 0% 0%)";
+const HIDDEN_CLIP = "inset(0% 0% 100% 0%)";
 
 function ProjectShowcase() {
   const prefersReduced = useReducedMotion();
@@ -200,11 +201,20 @@ function ProjectShowcase() {
     layerRef.current += 1;
     el.style.zIndex = String(layerRef.current);
 
+    // Once the new image fully covers the frame, hide the ones beneath it.
+    const hideOthers = () => {
+      if (shownRef.current !== activeIndex) return;
+      mediaRefs.current.forEach((img, index) => {
+        if (img && index !== activeIndex) img.style.clipPath = HIDDEN_CLIP;
+      });
+    };
+
     if (prefersReduced) {
       el.style.clipPath = FULL_CLIP;
+      hideOthers();
       return;
     }
-    animate(
+    const controls = animate(
       el,
       {
         clipPath: [
@@ -215,6 +225,7 @@ function ProjectShowcase() {
       },
       { duration: 0.7, ease: EASE },
     );
+    controls.then(hideOthers);
   }, [activeIndex, prefersReduced]);
 
   const activate = (index, immediate = false) => {

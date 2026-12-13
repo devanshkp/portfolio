@@ -173,32 +173,23 @@ img {
 }
 
 .hero-scene {
+  /* Full-bleed: spans the viewport, from the top of the page to just past
+     the intro, behind the text. */
   position: absolute;
-  top: -62px;
-  right: -260px;
+  top: -90px;
+  left: 50%;
   z-index: 0;
-  width: 600px;
-  height: 420px;
+  width: 100vw;
+  height: calc(100% + 150px);
+  transform: translateX(-50%);
   color: var(--text);
   --hero-red: 150, 92, 84;
-  opacity: 0.72;
   user-select: none;
   pointer-events: none;
-  mask-image: radial-gradient(
-    ellipse 60% 62% at 58% 50%,
-    #000 50%,
-    transparent 100%
-  );
-  -webkit-mask-image: radial-gradient(
-    ellipse 60% 62% at 58% 50%,
-    #000 50%,
-    transparent 100%
-  );
 }
 
 .light-theme .hero-scene {
   --hero-red: 142, 82, 74;
-  opacity: 0.7;
 }
 
 .profile-lockup {
@@ -499,9 +490,11 @@ img {
 
 .featured-media img {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  /* A 1px overhang so a scaled image never leaves a sub-pixel gap at the
+     edge for the one beneath to show through. */
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
   object-fit: cover;
   filter: brightness(0.95);
 }
@@ -1014,11 +1007,8 @@ img {
   }
 
   .hero-scene {
-    top: -18px;
-    right: -40px;
-    width: 360px;
-    height: 252px;
-    opacity: 0.66;
+    top: -40px;
+    height: calc(100% + 80px);
   }
 
   .featured-meta {
