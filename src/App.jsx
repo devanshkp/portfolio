@@ -1,6 +1,13 @@
-import { createElement, useEffect, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { createElement, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import {
+  AnimatePresence,
+  animate,
+  motion,
+  useReducedMotion,
+} from "framer-motion";
 import { ArrowUpRight, Github, Linkedin, Mail, Moon, Sun } from "lucide-react";
+import HeroScene from "./HeroScene.jsx";
 
 const Motion = motion;
 
@@ -18,7 +25,7 @@ const projects = [
     type: "Web",
     link: "https://resumatica.com",
     repo: null,
-    image: "/images/resumatica.png",
+    image: "/images/resumatica.jpeg",
   },
   {
     title: "AI Mushroom Classifier",
@@ -94,22 +101,43 @@ const socials = [
   },
 ];
 
-function IntroPattern() {
+const EASE = [0.22, 1, 0.36, 1];
+const PILL_SPRING = { type: "spring", stiffness: 520, damping: 42, mass: 0.9 };
+
+// Feeds the cursor position into CSS vars for the border-glow effect.
+function trackPointer(event) {
+  const target = event.currentTarget;
+  const rect = target.getBoundingClientRect();
+  target.style.setProperty("--mx", `${event.clientX - rect.left}px`);
+  target.style.setProperty("--my", `${event.clientY - rect.top}px`);
+}
+
+function RevealName({ text }) {
+  const prefersReduced = useReducedMotion();
+
   return (
-    <svg
-      className="intro-pattern"
-      viewBox="0 0 420 220"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path d="M18 178C82 54 202 18 398 46" />
-      <path d="M50 202C104 92 220 48 402 72" />
-      <path d="M114 214C154 126 250 80 408 98" />
-      <path className="intro-pattern-dash" d="M206 18V176M132 104H376" />
-      <circle cx="206" cy="104" r="4" />
-      <circle cx="311" cy="61" r="2.5" />
-      <circle cx="362" cy="91" r="2.5" />
-    </svg>
+    <h1 aria-label={text}>
+      {text.split("").map((char, index) => (
+        <Motion.span
+          key={`${char}-${index}`}
+          className="name-char"
+          aria-hidden="true"
+          initial={{
+            opacity: 0,
+            y: prefersReduced ? 0 : 10,
+            filter: prefersReduced ? "blur(0px)" : "blur(8px)",
+          }}
+          animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+          transition={{
+            delay: 0.18 + index * 0.034,
+            duration: 0.7,
+            ease: EASE,
+          }}
+        >
+          {char === " " ? "\u00a0" : char}
+        </Motion.span>
+      ))}
+    </h1>
   );
 }
 
@@ -123,45 +151,151 @@ function Section({ eyebrow, children, className = "", id }) {
       initial={{ opacity: 0, y: prefersReduced ? 0 : 28 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "-80px" }}
-      transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.7, ease: EASE }}
     >
       <div className="section-heading">
         <h2>{eyebrow}</h2>
+        <Motion.span
+          className="section-rule"
+          aria-hidden="true"
+          initial={{ scaleX: 0 }}
+          whileInView={{ scaleX: 1 }}
+          viewport={{ once: true, margin: "-80px" }}
+          transition={{ duration: 1.2, delay: 0.25, ease: EASE }}
+        />
       </div>
       {children}
     </Motion.section>
   );
 }
 
+const pad = (value) => String(value).padStart(2, "0");
+
+const ENTER_FROM_BELOW = "inset(100% 0% 0% 0%)";
+const ENTER_FROM_ABOVE = "inset(0% 0% 100% 0%)";
+const FULL_CLIP = "inset(0% 0% 0% 0%)";
+
 function ProjectShowcase() {
-  const [hoveredIndex, setHoveredIndex] = useState(0);
-  const activeProject = projects[hoveredIndex] ?? projects[0];
+  const prefersReduced = useReducedMotion();
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [highlight, setHighlight] = useState(null);
+  const mediaRefs = useRef([]);
+  const shownRef = useRef(0);
+  const layerRef = useRef(1);
+  const intentRef = useRef(0);
+  const activeProject = projects[activeIndex];
+
+  useEffect(() => () => clearTimeout(intentRef.current), []);
+
+  // Every screenshot is rendered exactly once and stacked. Switching lifts the
+  // target to the top and wipes it in over whatever is currently visible, so
+  // rapid hovering can never queue up duplicate copies of an image.
+  useEffect(() => {
+    const previous = shownRef.current;
+    if (activeIndex === previous) return;
+    shownRef.current = activeIndex;
+
+    const el = mediaRefs.current[activeIndex];
+    if (!el) return;
+    layerRef.current += 1;
+    el.style.zIndex = String(layerRef.current);
+
+    if (prefersReduced) {
+      el.style.clipPath = FULL_CLIP;
+      return;
+    }
+    animate(
+      el,
+      {
+        clipPath: [
+          activeIndex > previous ? ENTER_FROM_BELOW : ENTER_FROM_ABOVE,
+          FULL_CLIP,
+        ],
+        scale: [1.05, 1],
+      },
+      { duration: 0.7, ease: EASE },
+    );
+  }, [activeIndex, prefersReduced]);
+
+  const activate = (index, immediate = false) => {
+    setHighlight(index);
+    clearTimeout(intentRef.current);
+    // A short hover intent so sweeping the cursor across rows doesn't fire a
+    // wipe for every row it passes over.
+    if (immediate) setActiveIndex(index);
+    else intentRef.current = setTimeout(() => setActiveIndex(index), 70);
+  };
 
   return (
     <div className="project-showcase">
-      <div className="featured-project">
-        <Motion.img
-          key={activeProject.title}
-          src={activeProject.image}
-          alt={`${activeProject.title} preview`}
-          initial={{ opacity: 0, scale: 1.025 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-        />
+      <div className="featured-project glow" onPointerMove={trackPointer}>
+        <div className="featured-media">
+          <div className="featured-stack">
+            {projects.map((project, index) => (
+              <img
+                key={project.title}
+                ref={(el) => {
+                  mediaRefs.current[index] = el;
+                }}
+                src={project.image}
+                alt={index === activeIndex ? `${project.title} preview` : ""}
+                aria-hidden={index === activeIndex ? undefined : "true"}
+                style={index === 0 ? { zIndex: 1 } : undefined}
+                decoding="async"
+              />
+            ))}
+          </div>
+
+          <div className="featured-meta">
+            <span className="featured-count">
+              {pad(activeIndex + 1)}
+              <span aria-hidden="true"> / </span>
+              {pad(projects.length)}
+            </span>
+            <span className="featured-title">
+              <AnimatePresence mode="popLayout" initial={false}>
+                <Motion.span
+                  key={activeProject.title}
+                  initial={{ y: "100%", opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ y: "-100%", opacity: 0 }}
+                  transition={{ duration: 0.28, ease: EASE }}
+                >
+                  {activeProject.title.toLowerCase()}
+                </Motion.span>
+              </AnimatePresence>
+            </span>
+          </div>
+        </div>
       </div>
 
-      <div className="project-list">
+      <div
+        className="project-list glow"
+        onPointerMove={trackPointer}
+        onPointerLeave={() => setHighlight(null)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget))
+            setHighlight(null);
+        }}
+      >
         {projects.map((project, index) => (
           <a
             href={project.link}
             target="_blank"
             rel="noopener noreferrer"
             key={project.title}
-            className="project-row"
-            onMouseEnter={() => setHoveredIndex(index)}
-            onTouchStart={() => setHoveredIndex(index)}
-            onFocus={() => setHoveredIndex(index)}
+            className={`project-row${highlight === index ? " is-active" : ""}`}
+            onPointerEnter={() => activate(index)}
+            onFocus={() => activate(index, true)}
           >
+            {highlight === index && (
+              <Motion.span
+                className="row-pill"
+                layoutId="project-pill"
+                transition={PILL_SPRING}
+                aria-hidden="true"
+              />
+            )}
             <span className="project-year">{project.year}</span>
             <span className="project-copy">
               <strong>
@@ -178,25 +312,182 @@ function ProjectShowcase() {
   );
 }
 
+const dockLinks = [
+  { id: "top", label: "Profile" },
+  { id: "work", label: "Projects" },
+  { id: "about", label: "About" },
+  { id: "contact", label: "Contact" },
+];
+
+function useActiveSection() {
+  const [active, setActive] = useState("top");
+
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const doc = document.documentElement;
+      if (window.scrollY + window.innerHeight >= doc.scrollHeight - 4) {
+        setActive("contact");
+        return;
+      }
+      let current = "top";
+      for (const { id } of dockLinks) {
+        const el = document.getElementById(id);
+        if (el && el.getBoundingClientRect().top <= window.innerHeight * 0.45)
+          current = id;
+      }
+      setActive(current);
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, []);
+
+  return active;
+}
+
+// A small, quiet nod for those who know.
+function StrawHat() {
+  return (
+    <svg
+      className="straw-hat"
+      viewBox="0 0 32 20"
+      fill="none"
+      aria-hidden="true"
+    >
+      <ellipse className="straw-hat-brim" cx="16" cy="13" rx="14.5" ry="4" />
+      <path
+        className="straw-hat-crown"
+        d="M9.5 12.2C9.5 6.4 12.4 3 16 3s6.5 3.4 6.5 9.2c-4.3 1.2-8.7 1.2-13 0Z"
+      />
+      <path className="straw-hat-band" d="M9.6 10.6c4.2 1.3 8.6 1.3 12.8 0" />
+    </svg>
+  );
+}
+
+function DockNav({ isLight, onToggleTheme }) {
+  const active = useActiveSection();
+  const [hovered, setHovered] = useState(null);
+  const pillTarget = hovered ?? active;
+
+  return (
+    <nav
+      className="dock-nav glow"
+      aria-label="Floating navigation"
+      onPointerMove={trackPointer}
+      onPointerLeave={() => setHovered(null)}
+    >
+      {dockLinks.map(({ id, label }) => (
+        <a
+          key={id}
+          href={`#${id}`}
+          className={pillTarget === id ? "is-active" : undefined}
+          aria-current={active === id ? "location" : undefined}
+          onPointerEnter={() => setHovered(id)}
+          onFocus={() => setHovered(id)}
+          onBlur={() => setHovered(null)}
+        >
+          {pillTarget === id && (
+            <Motion.span
+              className="dock-pill"
+              layoutId="dock-pill"
+              transition={PILL_SPRING}
+              aria-hidden="true"
+            />
+          )}
+          <span>{label}</span>
+        </a>
+      ))}
+      <span className="dock-divider" aria-hidden="true" />
+      <button
+        type="button"
+        className="theme-toggle"
+        aria-label={isLight ? "Switch to dark theme" : "Switch to light theme"}
+        onClick={onToggleTheme}
+      >
+        <AnimatePresence mode="wait" initial={false}>
+          <Motion.span
+            key={isLight ? "sun" : "moon"}
+            className="theme-icon"
+            initial={{ rotate: -90, scale: 0.4, opacity: 0 }}
+            animate={{ rotate: 0, scale: 1, opacity: 1 }}
+            exit={{ rotate: 90, scale: 0.4, opacity: 0 }}
+            transition={{ duration: 0.22, ease: EASE }}
+          >
+            {isLight ? <Sun /> : <Moon />}
+          </Motion.span>
+        </AnimatePresence>
+      </button>
+    </nav>
+  );
+}
+
+function applyTheme(light) {
+  const color = light ? "#f3f3f0" : "#0a0a0a";
+  document.documentElement.classList.toggle("light-theme", light);
+  document.documentElement.style.backgroundColor = color;
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+    meta.setAttribute("content", color);
+  });
+}
+
 function App() {
   const [isLight, setIsLight] = useState(false);
   const prefersReduced = useReducedMotion();
 
   useEffect(() => {
-    document.documentElement.classList.toggle("light-theme", isLight);
-    const color = isLight ? "#f3f3f0" : "#0a0a0a";
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", color);
-    document.documentElement.style.backgroundColor = color; // add this
+    applyTheme(isLight);
   }, [isLight]);
 
-  useEffect(() => {
-    document.documentElement.classList.toggle("light-theme", isLight);
-    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
-      meta.setAttribute("content", isLight ? "#f3f3f0" : "#0a0a0a");
-    });
-  }, [isLight]);
+  const toggleTheme = (event) => {
+    const next = !isLight;
+    const commit = () => {
+      applyTheme(next);
+      flushSync(() => setIsLight(next));
+    };
+
+    if (!document.startViewTransition || prefersReduced) {
+      commit();
+      return;
+    }
+
+    // Grow the new theme out of the toggle button as a circle.
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX || rect.left + rect.width / 2;
+    const y = event.clientY || rect.top + rect.height / 2;
+    const radius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    );
+
+    const transition = document.startViewTransition(commit);
+    transition.ready
+      .then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${radius}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 700,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            pseudoElement: "::view-transition-new(root)",
+          },
+        );
+      })
+      .catch(() => {});
+  };
 
   const pageVariants = {
     hidden: { opacity: 0 },
@@ -211,7 +502,7 @@ function App() {
     visible: {
       opacity: 1,
       y: 0,
-      transition: { duration: 0.65, ease: [0.22, 1, 0.36, 1] },
+      transition: { duration: 0.65, ease: EASE },
     },
   };
 
@@ -225,13 +516,14 @@ function App() {
         animate="visible"
       >
         <Motion.section className="intro" variants={itemVariants}>
-          <IntroPattern />
+          <HeroScene
+            theme={isLight ? "light" : "dark"}
+            reducedMotion={prefersReduced}
+          />
 
           <div className="profile-lockup">
-            <div>
-              <h1>Devansh Kapoor</h1>
-              <p>Software Engineer @ Westpac</p>
-            </div>
+            <RevealName text="Devansh Kapoor" />
+            <p>Software Engineer @ Westpac</p>
           </div>
 
           <div className="intro-copy">
@@ -265,16 +557,21 @@ function App() {
 
         <Section eyebrow="work">
           <div className="timeline">
-            {experience.map((job) => (
-              <article key={job.company} className="timeline-item">
-                <div>
-                  <h3>{job.company}</h3>
-                  <p>{job.role}</p>
-                </div>
-                <span>{job.period}</span>
-                <p>{job.description}</p>
-              </article>
-            ))}
+            {experience.map((job) => {
+              const isCurrent = job.period.includes("Current");
+              return (
+                <article key={job.company} className="timeline-item">
+                  <div>
+                    <h3>{job.company}</h3>
+                    <p>{job.role}</p>
+                  </div>
+                  <span className={isCurrent ? "is-current" : undefined}>
+                    {job.period}
+                  </span>
+                  <p>{job.description}</p>
+                </article>
+              );
+            })}
           </div>
         </Section>
 
@@ -286,7 +583,13 @@ function App() {
               <span>{education.gpa}</span>
             </div>
             <span>{education.period}</span>
-            <a href={transcriptUrl} target="_blank" rel="noopener noreferrer">
+            <a
+              href={transcriptUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="glow"
+              onPointerMove={trackPointer}
+            >
               <span>Academic transcript</span>
               <ArrowUpRight aria-hidden="true" />
             </a>
@@ -319,9 +622,14 @@ function App() {
                   href.startsWith("mailto:") ? undefined : "noopener noreferrer"
                 }
                 key={label}
+                className="glow"
+                onPointerMove={trackPointer}
               >
                 <span>{label}</span>
-                {createElement(icon, { "aria-hidden": true })}
+                <span className="social-icon" aria-hidden="true">
+                  {createElement(icon)}
+                  <ArrowUpRight className="social-arrow" />
+                </span>
               </a>
             ))}
           </div>
@@ -329,31 +637,14 @@ function App() {
       </Motion.main>
 
       <footer className="footer">
-        <span>2026 / Devansh Kapoor</span>
+        <span className="footer-sign">
+          <StrawHat />
+          2026 / Devansh Kapoor
+        </span>
         <a href="mailto:devansh.kp@outlook.com">devansh.kp@outlook.com</a>
       </footer>
 
-      <nav className="dock-nav" aria-label="Floating navigation">
-        <a href="#top" aria-label="Profile">
-          <span>Profile</span>
-        </a>
-        <a href="#work">
-          <span>Projects</span>
-        </a>
-        <a href="#about">
-          <span>About</span>
-        </a>
-        <a href="#contact">
-          <span>Contact</span>
-        </a>
-        <button
-          type="button"
-          aria-label="Toggle theme"
-          onClick={() => setIsLight((value) => !value)}
-        >
-          {isLight ? <Sun /> : <Moon />}
-        </button>
-      </nav>
+      <DockNav isLight={isLight} onToggleTheme={toggleTheme} />
     </div>
   );
 }
