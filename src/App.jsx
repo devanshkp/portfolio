@@ -419,23 +419,30 @@ function DockNav({ isLight, onToggleTheme }) {
   const pillTarget = hovered ?? pending ?? active;
 
   useEffect(() => {
+    if (pending && active === pending) setPending(null);
+  }, [pending, active]);
+
+  // Hand back to scroll tracking once the page comes to rest, wherever that
+  // is. Wheel events are deliberately not a release signal: trackpads and
+  // smooth-scrolling mice keep firing them as inertia after a click, which
+  // would drop the pill back onto the section being left mid-trip.
+  useEffect(() => {
     if (!pending) return undefined;
-    if (active === pending) {
-      setPending(null);
-      return undefined;
-    }
-    // Hand back to scroll tracking if the trip is cut short or never arrives
-    // (the user scrolls themselves, or the target can't reach the trigger line).
     const release = () => setPending(null);
-    const timer = setTimeout(release, 1600);
-    window.addEventListener("wheel", release, { passive: true });
+    let idle = setTimeout(release, 250); // in case the page never moves
+    const onScroll = () => {
+      clearTimeout(idle);
+      idle = setTimeout(release, 180);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    // A new touch is always deliberate: the user is taking over.
     window.addEventListener("touchstart", release, { passive: true });
     return () => {
-      clearTimeout(timer);
-      window.removeEventListener("wheel", release);
+      clearTimeout(idle);
+      window.removeEventListener("scroll", onScroll);
       window.removeEventListener("touchstart", release);
     };
-  }, [pending, active]);
+  }, [pending]);
 
   return (
     <nav
