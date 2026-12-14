@@ -417,7 +417,12 @@ function DockNav({ isLight, onToggleTheme }) {
   // The section a dock link was tapped for. The pill waits there while the
   // page scrolls to it, rather than tracking each section it passes on the way.
   const [pending, setPending] = useState(null);
-  const pillTarget = hovered ?? pending ?? active;
+  // Only ever point at a tab that exists, so a stale id (e.g. state kept
+  // across a hot reload after the tabs change) can't leave the dock empty.
+  const pillTarget =
+    [hovered, pending, active].find((id) =>
+      dockLinks.some((link) => link.id === id),
+    ) ?? dockLinks[0].id;
 
   // The pill stays on the tapped section for the whole trip and after it, and
   // only hands back to scroll tracking once the user scrolls the page
