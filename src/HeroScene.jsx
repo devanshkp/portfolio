@@ -256,19 +256,24 @@ export default function HeroScene({ theme, reducedMotion }) {
       ctx.globalCompositeOperation = "source-over";
     };
 
+    // Never park the loop partway through the fade-in, so a load can't freeze
+    // on a near-invisible frame. After that, pause while off-screen or hidden.
+    const revealing = (now) => now - start < 2600; // fade ends at ~2350ms
+    const shouldRun = (now) => revealing(now) || (visible && !document.hidden);
+
     const loop = (now) => {
       if (now - lastDraw >= 1000 / FPS) {
         lastDraw = now;
         draw(now);
       }
-      if (visible && !document.hidden) frame = requestAnimationFrame(loop);
+      if (shouldRun(now)) frame = requestAnimationFrame(loop);
     };
 
     const restart = () => {
       cancelAnimationFrame(frame);
       if (reducedMotion) {
         draw(performance.now());
-      } else if (visible && !document.hidden) {
+      } else if (shouldRun(performance.now())) {
         frame = requestAnimationFrame(loop);
       }
     };
@@ -283,8 +288,10 @@ export default function HeroScene({ theme, reducedMotion }) {
     });
     resizeObserver.observe(canvas);
 
-    const intersection = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
+    // Entries can arrive batched when the page is busy loading; only the last
+    // one is current. Reading a stale "not visible" would park the loop.
+    const intersection = new IntersectionObserver((entries) => {
+      visible = entries[entries.length - 1].isIntersecting;
       restart();
     });
     intersection.observe(canvas);

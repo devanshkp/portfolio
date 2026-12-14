@@ -283,7 +283,12 @@ function ProjectShowcase() {
       <div
         className="project-list glow"
         onPointerMove={trackPointer}
-        onPointerLeave={() => setHighlight(null)}
+        onPointerLeave={(event) => {
+          // A finger "leaves" the moment it lifts, which would clear the
+          // highlight straight after a tap. On touch, keep it until another
+          // row is tapped, like the other buttons' sticky :hover.
+          if (event.pointerType === "mouse") setHighlight(null);
+        }}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget))
             setHighlight(null);
@@ -296,7 +301,9 @@ function ProjectShowcase() {
             rel="noopener noreferrer"
             key={project.title}
             className={`project-row${highlight === index ? " is-active" : ""}`}
-            onPointerEnter={() => activate(index)}
+            onPointerEnter={(event) =>
+              activate(index, event.pointerType !== "mouse")
+            }
             onFocus={() => activate(index, true)}
           >
             {highlight === index && (
@@ -326,9 +333,20 @@ function ProjectShowcase() {
 const dockLinks = [
   { id: "top", label: "Profile" },
   { id: "work", label: "Projects" },
-  { id: "about", label: "About" },
-  { id: "contact", label: "Contact" },
+  // About and the contact links read as one closing chapter, so one tab
+  // covers both: it lands on the personal note, with the links right after.
+  { id: "about", label: "Connect" },
 ];
+
+// Scroll to an in-page section without writing its #hash into the URL, so a
+// refresh starts where the user actually is rather than jumping back to the
+// last section they tapped. Honours scroll-behavior (and reduced motion).
+function scrollToSection(event, id) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  event.preventDefault();
+  target.scrollIntoView({ block: "start" });
+}
 
 function useActiveSection() {
   const [active, setActive] = useState("top");
@@ -339,13 +357,21 @@ function useActiveSection() {
       frame = 0;
       const doc = document.documentElement;
       if (window.scrollY + window.innerHeight >= doc.scrollHeight - 4) {
-        setActive("contact");
+        setActive(dockLinks[dockLinks.length - 1].id);
         return;
       }
+      // At the very top it's always the profile, however much of the next
+      // section a tall screen already shows.
+      if (window.scrollY < 8) {
+        setActive("top");
+        return;
+      }
+      // A section takes over once its top rises past the upper third of the
+      // screen, so the profile holds until you've really scrolled into work.
       let current = "top";
       for (const { id } of dockLinks) {
         const el = document.getElementById(id);
-        if (el && el.getBoundingClientRect().top <= window.innerHeight * 0.45)
+        if (el && el.getBoundingClientRect().top <= window.innerHeight * 0.33)
           current = id;
       }
       setActive(current);
@@ -388,14 +414,52 @@ function StrawHat() {
 function DockNav({ isLight, onToggleTheme }) {
   const active = useActiveSection();
   const [hovered, setHovered] = useState(null);
-  const pillTarget = hovered ?? active;
+  // The section a dock link was tapped for. The pill waits there while the
+  // page scrolls to it, rather than tracking each section it passes on the way.
+  const [pending, setPending] = useState(null);
+  // Only ever point at a tab that exists, so a stale id (e.g. state kept
+  // across a hot reload after the tabs change) can't leave the dock empty.
+  const pillTarget =
+    [hovered, pending, active].find((id) =>
+      dockLinks.some((link) => link.id === id),
+    ) ?? dockLinks[0].id;
+
+  // The pill stays on the tapped section for the whole trip and after it, and
+  // only hands back to scroll tracking once the user scrolls the page
+  // themselves. Releasing on arrival would let the bottom-of-page rule steal
+  // it (About lands at the very bottom, which reads as Contact).
+  useEffect(() => {
+    if (!pending) return undefined;
+    const release = () => setPending(null);
+    let settled = false;
+    const settle = () => {
+      settled = true;
+    };
+    let idle = setTimeout(settle, 250); // in case the page never moves
+    const onScroll = () => {
+      // Once the jump has come to rest, any further scroll is the user's.
+      if (settled) {
+        release();
+        return;
+      }
+      clearTimeout(idle);
+      idle = setTimeout(settle, 180);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      clearTimeout(idle);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [pending]);
 
   return (
     <nav
       className="dock-nav glow"
       aria-label="Floating navigation"
       onPointerMove={trackPointer}
-      onPointerLeave={() => setHovered(null)}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "mouse") setHovered(null);
+      }}
     >
       {dockLinks.map(({ id, label }) => (
         <a
@@ -403,9 +467,27 @@ function DockNav({ isLight, onToggleTheme }) {
           href={`#${id}`}
           className={pillTarget === id ? "is-active" : undefined}
           aria-current={active === id ? "location" : undefined}
-          onPointerEnter={() => setHovered(id)}
-          onFocus={() => setHovered(id)}
-          onBlur={() => setHovered(null)}
+          // Only a mouse hovers. Touch taps go straight to `pending` on click.
+          onPointerEnter={(event) => {
+            if (event.pointerType === "mouse") setHovered(id);
+          }}
+          // A tap can focus the link too; only keyboard focus should hold the
+          // pill, or it would stay stuck here after the user scrolls away.
+          onFocus={(event) => {
+            if (event.currentTarget.matches(":focus-visible")) setHovered(id);
+          }}
+          // Pressing another link blurs this one before its click lands, so
+          // only clear a hover this link itself holds. Clearing any hover
+          // here dropped the pill back onto the current section for the
+          // length of the press.
+          onBlur={() =>
+            setHovered((current) => (current === id ? null : current))
+          }
+          onClick={(event) => {
+            scrollToSection(event, id);
+            setHovered(null);
+            setPending(id === active ? null : id);
+          }}
         >
           {pillTarget === id && (
             <Motion.span
@@ -554,7 +636,10 @@ function App() {
                 <ArrowUpRight aria-hidden="true" />
               </a>{" "}
               to learn more about my experience, or jump to my{" "}
-              <a href="#work">
+              <a
+                href="#work"
+                onClick={(event) => scrollToSection(event, "work")}
+              >
                 <span>selected work</span>
               </a>
               .
@@ -607,7 +692,7 @@ function App() {
           </article>
         </Section>
 
-        <Section eyebrow="about" id="about">
+        <Section eyebrow="me" id="about">
           <div className="about-copy">
             <p>
               I’m based on the Gold Coast and like building things that are
