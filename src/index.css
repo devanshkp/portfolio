@@ -1073,10 +1073,6 @@ img {
     padding: 0 11px;
     font-size: 14px;
   }
-
-  .dock-nav a[href="#about"] {
-    display: none;
-  }
 }
 
 @media (max-width: 420px) {

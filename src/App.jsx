@@ -333,8 +333,9 @@ function ProjectShowcase() {
 const dockLinks = [
   { id: "top", label: "Profile" },
   { id: "work", label: "Projects" },
-  { id: "about", label: "About" },
-  { id: "contact", label: "Contact" },
+  // About and the contact links read as one closing chapter, so one tab
+  // covers both: it lands on the personal note, with the links right after.
+  { id: "about", label: "Connect" },
 ];
 
 // Scroll to an in-page section without writing its #hash into the URL, so a
@@ -356,7 +357,7 @@ function useActiveSection() {
       frame = 0;
       const doc = document.documentElement;
       if (window.scrollY + window.innerHeight >= doc.scrollHeight - 4) {
-        setActive("contact");
+        setActive(dockLinks[dockLinks.length - 1].id);
         return;
       }
       // At the very top it's always the profile, however much of the next
@@ -686,7 +687,7 @@ function App() {
           </article>
         </Section>
 
-        <Section eyebrow="about" id="about">
+        <Section eyebrow="me" id="about">
           <div className="about-copy">
             <p>
               I’m based on the Gold Coast and like building things that are
