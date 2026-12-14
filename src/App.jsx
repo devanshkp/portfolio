@@ -418,29 +418,31 @@ function DockNav({ isLight, onToggleTheme }) {
   const [pending, setPending] = useState(null);
   const pillTarget = hovered ?? pending ?? active;
 
-  useEffect(() => {
-    if (pending && active === pending) setPending(null);
-  }, [pending, active]);
-
-  // Hand back to scroll tracking once the page comes to rest, wherever that
-  // is. Wheel events are deliberately not a release signal: trackpads and
-  // smooth-scrolling mice keep firing them as inertia after a click, which
-  // would drop the pill back onto the section being left mid-trip.
+  // The pill stays on the tapped section for the whole trip and after it, and
+  // only hands back to scroll tracking once the user scrolls the page
+  // themselves. Releasing on arrival would let the bottom-of-page rule steal
+  // it (About lands at the very bottom, which reads as Contact).
   useEffect(() => {
     if (!pending) return undefined;
     const release = () => setPending(null);
-    let idle = setTimeout(release, 250); // in case the page never moves
+    let settled = false;
+    const settle = () => {
+      settled = true;
+    };
+    let idle = setTimeout(settle, 250); // in case the page never moves
     const onScroll = () => {
+      // Once the jump has come to rest, any further scroll is the user's.
+      if (settled) {
+        release();
+        return;
+      }
       clearTimeout(idle);
-      idle = setTimeout(release, 180);
+      idle = setTimeout(settle, 180);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
-    // A new touch is always deliberate: the user is taking over.
-    window.addEventListener("touchstart", release, { passive: true });
     return () => {
       clearTimeout(idle);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("touchstart", release);
     };
   }, [pending]);
 
@@ -468,7 +470,13 @@ function DockNav({ isLight, onToggleTheme }) {
           onFocus={(event) => {
             if (event.currentTarget.matches(":focus-visible")) setHovered(id);
           }}
-          onBlur={() => setHovered(null)}
+          // Pressing another link blurs this one before its click lands, so
+          // only clear a hover this link itself holds. Clearing any hover
+          // here dropped the pill back onto the current section for the
+          // length of the press.
+          onBlur={() =>
+            setHovered((current) => (current === id ? null : current))
+          }
           onClick={(event) => {
             scrollToSection(event, id);
             setHovered(null);
