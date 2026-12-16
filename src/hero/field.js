@@ -1,7 +1,6 @@
 // Pure height-field helpers for the hero background.
 
 export const LINE = 0.075;
-export const RED = 0.2;
 
 export const easeOut = (t) =>
   1 - Math.pow(1 - Math.min(Math.max(t, 0), 1), 3);
