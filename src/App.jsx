@@ -702,8 +702,9 @@ function App() {
             </p>
             <p>
               Outside of coding, I’m usually at the gym or winding down with
-              games and shows. Always happy to chat about product ideas,
-              collaboration, or a good technical rabbit hole.
+              games and shows, One Piece especially (hence the straw hat in
+              your tab). Always happy to chat about
+              product ideas, collaboration, or a good technical rabbit hole.
             </p>
           </div>
         </Section>
