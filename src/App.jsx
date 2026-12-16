@@ -702,8 +702,8 @@ function App() {
             </p>
             <p>
               Outside of coding, I’m usually at the gym or winding down with
-              games and shows, One Piece especially (yes, that’s the Grand
-              Line in the background up top). Always happy to chat about
+              games and shows, One Piece especially (keep an eye out for a
+              straw hat in the waves up top). Always happy to chat about
               product ideas, collaboration, or a good technical rabbit hole.
             </p>
           </div>

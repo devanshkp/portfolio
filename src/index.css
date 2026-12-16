@@ -1002,12 +1002,12 @@ img {
     padding-top: 12px;
   }
 
-  /* On phones the hero art becomes a small vignette above the name. */
+  /* On phones the hero art shows in a band above the name. */
   .intro {
     min-height: 0;
     align-content: start;
     overflow: clip;
-    padding-top: 196px;
+    padding-top: 136px;
   }
 
   .hero-scene {
