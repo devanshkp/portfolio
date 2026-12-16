@@ -7,13 +7,14 @@ import { useEffect, useRef } from "react";
 // contours lie in straight parallel lines either side of a narrow strip of
 // moving water, with a few small islands strung along it.
 
-const CELL = 9; // marching-squares grid size, in CSS pixels
-const STEP = 0.2; // height between contour lines
+const CELL = 8; // marching-squares grid size, in CSS pixels
+const STEP = 0.3; // height between contour lines
 const FPS = 24;
 
 // Line strengths, kept below the site's own hairline borders.
 const LINE = 0.075;
 const RED = 0.2;
+const RED_FROM = 1.75; // contours above this height are drawn in red
 
 const easeOut = (t) => 1 - Math.pow(1 - Math.min(Math.max(t, 0), 1), 3);
 const smooth = (a, b, x) => {
@@ -27,25 +28,46 @@ const SWELLS = [
   { kx: -0.0034, ky: 0.0072, w: -0.04, p: 2.1, a: 0.3 },
   { kx: 0.0102, ky: -0.0047, w: 0.07, p: 4.4, a: 0.17 },
   { kx: 0.0019, ky: 0.0113, w: 0.03, p: 1.3, a: 0.14 },
-  { kx: -0.0141, ky: -0.0088, w: -0.06, p: 5.2, a: 0.08 },
 ];
 
 // Islands along the moving strip, unevenly spaced: some alone, some in
-// pairs, one small archipelago. Each is a few overlapping mounds, so its
-// outline is irregular rather than a ring. x is a fraction of the canvas
-// width; each mound is [dx, dy, rx, ry, height] in px from that point.
-// Kept low, so each reads as a ring or two, never a landmark.
+// pairs. Each is one or two overlapping mounds, so its outline is lopsided
+// rather than a ring. x is a fraction of the canvas width; each mound is
+// [dx, dy, rx, ry, height] in px from that point.
 const ISLANDS = [
-  { x: 0.035, mounds: [[0, 2, 14, 6, 0.45], [9, -2, 7, 5, 0.25]] },
-  { x: 0.13, mounds: [[0, -3, 9, 5, 0.4]] },
-  { x: 0.165, mounds: [[0, 4, 5, 4, 0.3]] },
-  { x: 0.3, mounds: [[0, 1, 18, 7, 0.5], [-12, -3, 8, 5, 0.3], [13, 4, 6, 4, 0.25]] },
-  { x: 0.49, mounds: [[0, -2, 7, 5, 0.35]] },
-  { x: 0.585, mounds: [[0, 3, 12, 6, 0.45], [-8, -2, 6, 5, 0.3]] },
-  { x: 0.625, mounds: [[0, -4, 5, 4, 0.3]] },
-  { x: 0.645, mounds: [[0, 3, 4, 3, 0.25]] },
-  { x: 0.925, mounds: [[0, -1, 15, 6, 0.45], [10, 3, 7, 4, 0.3]] },
+  { x: 0.035, mounds: [[0, 2, 14, 6, 0.5], [9, -2, 7, 5, 0.25]] },
+  { x: 0.15, mounds: [[0, -2, 9, 5, 0.45]] },
+  { x: 0.3, mounds: [[0, 1, 18, 7, 0.55], [-12, -3, 8, 5, 0.3]] },
+  { x: 0.585, mounds: [[0, 3, 12, 6, 0.5]] },
+  { x: 0.625, mounds: [[0, -3, 6, 4, 0.35]] },
+  { x: 0.925, mounds: [[0, -1, 15, 6, 0.5], [10, 3, 7, 4, 0.3]] },
 ];
+
+// Two larger landmasses out in the open seas, each a pair of soft mounds:
+// [x, y] as fractions of the canvas, then mounds of [dx, dy, rx, ry, height]
+// in px. Low enough to read as a few loose rings.
+const LANDS = [
+  { at: [0.07, 0.14], mounds: [[0, 0, 50, 24, 0.6], [30, 16, 24, 15, 0.35]] },
+  { at: [0.93, 0.76], mounds: [[0, 0, 56, 32, 0.65], [-34, -22, 22, 14, 0.35]] },
+];
+
+function landsAt(x, y, geo) {
+  // Warp the coastlines so they wander instead of tracing ellipses.
+  const wx = x + 5 * Math.sin(y * 0.05 + x * 0.015);
+  const wy = y + 4 * Math.sin(x * 0.04 + 0.9);
+  let h = 0;
+  for (const land of LANDS) {
+    const ox = wx - land.at[0] * geo.width;
+    const oy = wy - land.at[1] * geo.height;
+    if (ox < -160 || ox > 160 || oy < -110 || oy > 110) continue;
+    for (const [mx, my, rx, ry, mh] of land.mounds) {
+      const ix = (ox - mx) / rx;
+      const iy = (oy - my) / ry;
+      h += mh * Math.exp(-(ix * ix + iy * iy));
+    }
+  }
+  return h;
+}
 
 function parseRgb(color) {
   const m = color.match(/\d+(\.\d+)?/g);
@@ -66,11 +88,13 @@ function readColors(canvas) {
 function layout(width, height, narrow) {
   return {
     width,
+    height,
     ridgeX: width * (narrow ? 0.9 : 0.8),
-    ridgeWidth: narrow ? 36 : 58,
+    ridgeWidth: narrow ? 48 : 78,
     channelY: height * (narrow ? 0.2 : 0.36),
     lane: narrow ? 16 : 20, // half-width of the moving strip in the middle
-    belt: narrow ? 30 : 44, // width of each still band either side
+    belt: narrow ? 34 : 52, // width of each still band either side
+    mountain: narrow ? 46 : 70, // radius of the mountain at the crossing
   };
 }
 
@@ -79,17 +103,42 @@ function heightAt(x, y, t, geo) {
   for (const s of SWELLS) {
     sea += s.a * Math.sin(s.kx * x + s.ky * y + s.w * t + s.p);
   }
-  sea *= 0.72;
+  sea *= 0.88;
 
-  // The ridge meanders a little and swells and narrows along its length.
-  const cx =
+  sea += landsAt(x, y, geo);
+
+  // The ridge meanders, and each coast runs its own way: headlands and bays
+  // on one side don't mirror the other.
+  const meander = (yy) =>
     geo.ridgeX +
-    Math.sin(y * 0.0062 + 0.8) * 34 +
-    Math.sin(y * 0.017 + t * 0.03) * 9;
-  const spread = geo.ridgeWidth * (1 + 0.28 * Math.sin(y * 0.009 + 2.2));
+    Math.sin(yy * 0.0062 + 0.8) * 34 +
+    Math.sin(yy * 0.017 + t * 0.03) * 9;
+  const cx = meander(y);
+  const swell = 0.15 * Math.sin(y * 0.009 + 2.2);
+  const coast =
+    x < cx
+      ? swell + 0.26 * Math.sin(y * 0.021 + 0.6)
+      : swell + 0.26 * Math.sin(y * 0.017 + 3.1);
+  const spread = geo.ridgeWidth * Math.max(1 + coast, 0.4);
   const d = (x - cx) / spread;
   const land = Math.exp(-d * d);
-  const ridge = 2.7 * land * (0.88 + 0.12 * Math.sin(y * 0.021));
+
+  // Where the channel meets it, the land pinches in around a round
+  // mountain, cut by four canals that run out through the land and meet at
+  // its summit.
+  const mx = x - meander(geo.channelY);
+  const my = y - geo.channelY;
+  const mr = Math.hypot(mx, my) / geo.mountain;
+  const mound = Math.exp(-mr * mr);
+  const u = (mx + my) * Math.SQRT1_2;
+  const v = (mx - my) * Math.SQRT1_2;
+  const canal =
+    Math.max(Math.exp(-(u * u) / 160), Math.exp(-(v * v) / 160)) *
+    smooth(2.2, 1.2, mr);
+
+  const body = 2.0 * land * (0.9 + 0.1 * Math.sin(y * 0.021));
+  const ridge =
+    (body * (1 - 0.55 * mound) + 1.5 * mound) * (1 - 0.18 * canal);
 
   // The channel: still water either side of a narrow moving strip. In the
   // still bands the surface depends on y alone, so its contours run straight.
@@ -97,13 +146,13 @@ function heightAt(x, y, t, geo) {
   const still =
     smooth(geo.lane - 4, geo.lane + 6, dy) *
     (1 - smooth(geo.lane + geo.belt - 8, geo.lane + geo.belt + 10, dy));
-  const flat = 0.05 + (dy - geo.lane) * (STEP / 15);
+  const flat = 0.05 + (dy - geo.lane) * (STEP / 26);
   const lane = 1 - smooth(geo.lane - 4, geo.lane + 6, dy);
   let isles = 0;
   if (lane > 0) {
     // A gentle warp, so the coastlines wobble instead of tracing ellipses.
-    const wx = x + 3 * Math.sin(y * 0.31 + x * 0.05);
-    const wy = y + 2 * Math.sin(x * 0.17 + 1.3);
+    const wx = x + 2.5 * Math.sin(y * 0.14 + x * 0.04);
+    const wy = y + 1.5 * Math.sin(x * 0.09 + 1.3);
     for (const s of ISLANDS) {
       const ox = wx - s.x * geo.width;
       if (ox < -60 || ox > 60) continue;
@@ -188,10 +237,10 @@ export default function HeroScene({ theme, reducedMotion }) {
       const lerp = (level, p, q) => (level - p) / (q - p);
 
       // Marching squares, one path per level.
-      for (let level = -0.8; level < 3.2; level += STEP) {
+      for (let level = -0.8; level < 4; level += STEP) {
         ctx.strokeStyle =
-          level > 1.95
-            ? `rgba(${red}, ${RED * strength * reveal * smooth(1.9, 2.3, level)})`
+          level > RED_FROM
+            ? `rgba(${red}, ${RED * strength * reveal * smooth(RED_FROM - 0.05, RED_FROM + 0.3, level)})`
             : `rgba(${ink}, ${LINE * strength * reveal})`;
         ctx.beginPath();
         for (let j = 0; j < rows - 1; j += 1) {
