@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 // ridge of land runs top to bottom on the right, its highest contours in red;
 // a flat channel crosses it from side to side, where the sea is so still its
 // contours lie in straight parallel lines either side of a narrow strip of
-// moving water.
+// moving water, with a few small islands strung along it.
 
 const CELL = 9; // marching-squares grid size, in CSS pixels
 const STEP = 0.2; // height between contour lines
@@ -30,6 +30,23 @@ const SWELLS = [
   { kx: -0.0141, ky: -0.0088, w: -0.06, p: 5.2, a: 0.08 },
 ];
 
+// Islands along the moving strip, unevenly spaced: some alone, some in
+// pairs, one small archipelago. Each is a few overlapping mounds, so its
+// outline is irregular rather than a ring. x is a fraction of the canvas
+// width; each mound is [dx, dy, rx, ry, height] in px from that point.
+// Kept low, so each reads as a ring or two, never a landmark.
+const ISLANDS = [
+  { x: 0.035, mounds: [[0, 2, 14, 6, 0.45], [9, -2, 7, 5, 0.25]] },
+  { x: 0.13, mounds: [[0, -3, 9, 5, 0.4]] },
+  { x: 0.165, mounds: [[0, 4, 5, 4, 0.3]] },
+  { x: 0.3, mounds: [[0, 1, 18, 7, 0.5], [-12, -3, 8, 5, 0.3], [13, 4, 6, 4, 0.25]] },
+  { x: 0.49, mounds: [[0, -2, 7, 5, 0.35]] },
+  { x: 0.585, mounds: [[0, 3, 12, 6, 0.45], [-8, -2, 6, 5, 0.3]] },
+  { x: 0.625, mounds: [[0, -4, 5, 4, 0.3]] },
+  { x: 0.645, mounds: [[0, 3, 4, 3, 0.25]] },
+  { x: 0.925, mounds: [[0, -1, 15, 6, 0.45], [10, 3, 7, 4, 0.3]] },
+];
+
 function parseRgb(color) {
   const m = color.match(/\d+(\.\d+)?/g);
   return m ? m.slice(0, 3).join(", ") : "241, 240, 237";
@@ -48,10 +65,11 @@ function readColors(canvas) {
 // Where the land and the channel sit, for a canvas of this size.
 function layout(width, height, narrow) {
   return {
+    width,
     ridgeX: width * (narrow ? 0.9 : 0.8),
-    ridgeWidth: narrow ? 46 : 78,
+    ridgeWidth: narrow ? 36 : 58,
     channelY: height * (narrow ? 0.2 : 0.36),
-    lane: 16, // half-width of the moving strip in the middle
+    lane: narrow ? 16 : 20, // half-width of the moving strip in the middle
     belt: narrow ? 30 : 44, // width of each still band either side
   };
 }
@@ -71,7 +89,7 @@ function heightAt(x, y, t, geo) {
   const spread = geo.ridgeWidth * (1 + 0.28 * Math.sin(y * 0.009 + 2.2));
   const d = (x - cx) / spread;
   const land = Math.exp(-d * d);
-  const ridge = 3 * land * (0.88 + 0.12 * Math.sin(y * 0.021));
+  const ridge = 2.7 * land * (0.88 + 0.12 * Math.sin(y * 0.021));
 
   // The channel: still water either side of a narrow moving strip. In the
   // still bands the surface depends on y alone, so its contours run straight.
@@ -81,7 +99,23 @@ function heightAt(x, y, t, geo) {
     (1 - smooth(geo.lane + geo.belt - 8, geo.lane + geo.belt + 10, dy));
   const flat = 0.05 + (dy - geo.lane) * (STEP / 15);
   const lane = 1 - smooth(geo.lane - 4, geo.lane + 6, dy);
-  const open = sea * (1 - still) * (1 - 0.6 * lane) * (1 - 0.75 * land);
+  let isles = 0;
+  if (lane > 0) {
+    // A gentle warp, so the coastlines wobble instead of tracing ellipses.
+    const wx = x + 3 * Math.sin(y * 0.31 + x * 0.05);
+    const wy = y + 2 * Math.sin(x * 0.17 + 1.3);
+    for (const s of ISLANDS) {
+      const ox = wx - s.x * geo.width;
+      if (ox < -60 || ox > 60) continue;
+      for (const [mx, my, rx, ry, h] of s.mounds) {
+        const ix = (ox - mx) / (rx * 1.2);
+        const iy = (wy - geo.channelY - my) / (ry * 1.15);
+        isles += h * 1.5 * Math.exp(-(ix * ix + iy * iy));
+      }
+    }
+  }
+  const open =
+    (sea * (1 - 0.6 * lane) + isles * lane) * (1 - still) * (1 - 0.75 * land);
   // The land runs straight through the channel, unbroken.
   const calm = still * (1 - smooth(0.05, 0.4, land));
 

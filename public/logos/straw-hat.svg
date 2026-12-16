@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .hat { fill: #1a1a1a; }
+    @media (prefers-color-scheme: dark) { .hat { fill: #f1f0ed; } }
+  </style>
+  <defs>
+    <mask id="band">
+      <rect width="32" height="32" fill="#fff" />
+      <path d="M8.8 16.6c4.6 1.5 9.8 1.5 14.4 0" fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" />
+    </mask>
+  </defs>
+  <g class="hat" mask="url(#band)">
+    <ellipse cx="16" cy="20" rx="15" ry="5" />
+    <path d="M8.6 19.2C8.6 11.6 11.9 7 16 7s7.4 4.6 7.4 12.2c-4.9 1.5-9.9 1.5-14.8 0Z" />
+  </g>
+</svg>
