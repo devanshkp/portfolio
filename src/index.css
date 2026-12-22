@@ -186,6 +186,31 @@ img {
   --hero-red: 150, 92, 84;
   user-select: none;
   pointer-events: none;
+  /* Fade the sea behind the text and towards the bottom and sides. Each
+     layer keeps 1 - (what the canvas used to erase), and intersect multiplies
+     them, so it matches the old per-frame destination-out fills but is
+     composited once instead of painted every frame. */
+  mask-image:
+    linear-gradient(to bottom, #000 50%, transparent),
+    radial-gradient(
+      circle max(34vw, 260px) at 42% 55%,
+      rgb(0 0 0 / 0.3),
+      #000
+    ),
+    linear-gradient(
+      to right,
+      rgb(0 0 0 / 0.15),
+      #000 18%,
+      #000 92%,
+      rgb(0 0 0 / 0.4)
+    );
+  mask-composite: intersect;
+}
+
+.hero-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .light-theme .hero-scene {
@@ -993,6 +1018,25 @@ img {
   height: 17px;
 }
 
+/* Firefox repaints backdrop-filter on the main thread, so a blur sitting over
+   something that moves (the wiping project images, the page scrolling under
+   the dock, the sliding dock pill) re-blurs every frame and drops frames.
+   Chromium composites it cheaply, so only Firefox gets a solid fallback. */
+@supports (-moz-appearance: none) {
+  .featured-meta {
+    background: rgb(10 10 10 / 0.82);
+    backdrop-filter: none;
+  }
+
+  .dock-nav {
+    backdrop-filter: none;
+  }
+
+  .light-theme .dock-nav {
+    background: var(--button-outer);
+  }
+}
+
 @media (max-width: 700px) {
   .site-shell {
     padding: 16px 16px 88px;
@@ -1100,6 +1144,15 @@ img {
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+/* While a view transition runs, its snapshot layer sits over the page and
+   swallows every click, so the site locked up for the length of the theme
+   reveal. A theme switch only changes colours, never layout, so the live page
+   underneath lines up with the snapshot: let pointer events fall through to
+   it. */
+::view-transition {
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
