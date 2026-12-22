@@ -1,4 +1,4 @@
-import { islandsAt, sea } from "./field.js";
+import { islandsAt, sea, SWELLS } from "./field.js";
 
 // The hero background: an open sea of slow, crossing swells, with a few
 // finer swells woven through for texture, and islands sprinkled across it.
@@ -61,4 +61,57 @@ function heightAt(x, y, t, geo) {
   return h + islandsAt(x, y, geo.islands, 60);
 }
 
-export default { layout, heightAt, step: 0.17, cell: 7 };
+// Every swell is a plane wave, sin(kx*x + ky*y + w*t + p), which splits as
+// sin(X)cos(Y) + cos(X)sin(Y): a per-column part fixed per resize and a
+// per-row part that moves with t. The islands never move. So a frame costs a
+// multiply-add per wave per point instead of ~10 sin() calls, giving the
+// same surface as heightAt.
+const WAVES = [
+  ...SWELLS.map((s) => ({ ...s, a: s.a * 0.72 })),
+  ...DETAIL,
+];
+
+const caches = new WeakMap();
+
+function prepare(cols, rows, cell, geo) {
+  const base = new Float32Array(cols * rows);
+  for (let j = 0; j < rows; j += 1) {
+    for (let i = 0; i < cols; i += 1) {
+      base[j * cols + i] = islandsAt(i * cell, j * cell, geo.islands, 60);
+    }
+  }
+  const columns = WAVES.map((s) => {
+    const sin = new Float32Array(cols);
+    const cos = new Float32Array(cols);
+    for (let i = 0; i < cols; i += 1) {
+      const x = s.kx * i * cell * geo.zoom;
+      sin[i] = Math.sin(x);
+      cos[i] = Math.cos(x);
+    }
+    return { sin, cos };
+  });
+  return { cols, rows, cell, base, columns };
+}
+
+function fill(field, cols, rows, cell, t, geo) {
+  let cache = caches.get(geo);
+  if (!cache || cache.cols !== cols || cache.rows !== rows || cache.cell !== cell) {
+    cache = prepare(cols, rows, cell, geo);
+    caches.set(geo, cache);
+  }
+  field.set(cache.base);
+  WAVES.forEach((s, n) => {
+    const { sin, cos } = cache.columns[n];
+    for (let j = 0; j < rows; j += 1) {
+      const y = s.ky * j * cell * geo.zoom + s.w * t + s.p;
+      const as = s.a * Math.sin(y);
+      const ac = s.a * Math.cos(y);
+      const row = j * cols;
+      for (let i = 0; i < cols; i += 1) {
+        field[row + i] += sin[i] * ac + cos[i] * as;
+      }
+    }
+  });
+}
+
+export default { layout, heightAt, fill, step: 0.17, cell: 7 };

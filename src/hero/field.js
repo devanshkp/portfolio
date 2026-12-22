@@ -10,7 +10,7 @@ export const smooth = (a, b, x) => {
 };
 
 // The open sea: a few slow, crossing swells.
-const SWELLS = [
+export const SWELLS = [
   { kx: 0.0061, ky: 0.0029, w: 0.05, p: 0.4, a: 0.36 },
   { kx: -0.0034, ky: 0.0072, w: -0.04, p: 2.1, a: 0.3 },
   { kx: 0.0102, ky: -0.0047, w: 0.07, p: 4.4, a: 0.17 },
